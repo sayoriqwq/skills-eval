@@ -148,15 +148,29 @@ export function summarizePromptfooResults(rawJson: unknown): EvalSummaryReport {
     });
   }
 
-  // Compute deltas against baseline (`none` or first variant)
-  const baseline =
+  // Compute deltas against matching per-model baseline (`none @ <model>`) when present, else global `none`
+  const globalBaseline =
     variants.find((v) => /^none\b/i.test(v.label) || /no-skill/i.test(v.label)) || variants[0];
 
+  const extractModelSuffix = (label: string): string | null => {
+    const idx = label.lastIndexOf(' @ ');
+    return idx >= 0 ? label.slice(idx + 3).trim() : null;
+  };
+
   const deltas =
-    baseline && variants.length > 1
+    globalBaseline && variants.length > 1
       ? variants
-          .filter((v) => v.label !== baseline.label)
+          .filter((v) => !/^none\b/i.test(v.label) && !/no-skill/i.test(v.label))
           .map((v) => {
+            const mSuffix = extractModelSuffix(v.label);
+            const baseline =
+              (mSuffix
+                ? variants.find(
+                    (b) =>
+                      (/^none\b/i.test(b.label) || /no-skill/i.test(b.label)) &&
+                      extractModelSuffix(b.label) === mSuffix
+                  )
+                : undefined) || globalBaseline;
             const deltaPassPp = Number(((v.passRate - baseline.passRate) * 100).toFixed(1));
             const remaining = 1 - baseline.passRate;
             const normalizedGain =

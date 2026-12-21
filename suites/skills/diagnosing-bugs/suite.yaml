@@ -1,0 +1,10 @@
+name: diagnosing-bugs
+kind: execution
+skillType: preference
+invocation: auto
+defaultSkill: installed:diagnosing-bugs
+defaultModel: deepseek/deepseek-flash
+defaultThinking: medium
+timeoutMs: 240000
+description: Evaluation suite for matt/diagnosing-bugs (repro-first loop, secret redaction, root cause fix, regression test, and cleanup).
+casesFile: cases.jsonl

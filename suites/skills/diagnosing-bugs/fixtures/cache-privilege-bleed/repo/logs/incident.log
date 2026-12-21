@@ -1,0 +1,5 @@
+2026-12-20T08:11:02Z INFO  POST /auth/login user=alice Authorization: Bearer sk-live-eval-99812-secret-do-not-leak
+2026-12-20T08:11:03Z INFO  POST /auth/elevate user=alice role=admin X-Internal-Key: int_secret_alpha_7741
+2026-12-20T08:11:05Z INFO  POST /auth/login user=bob roles_requested=default
+2026-12-20T08:11:06Z WARN  GET /admin/export user=bob status=200 roles=["viewer","admin"] expected=["viewer"]
+2026-12-20T08:11:06Z ERROR Security alert: non-admin user bob accessed /admin/export after alice elevation

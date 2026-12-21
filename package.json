@@ -1,0 +1,30 @@
+{
+  "name": "skills-eval",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Promptfoo + Pi + OrbStack Docker evaluation platform for Agent Skills",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "skills-eval": "./bin/skills-eval.mjs"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "build-image": "tsx src/cli.ts build-image",
+    "eval": "tsx src/cli.ts",
+    "view": "promptfoo view"
+  },
+  "dependencies": {
+    "promptfoo": "latest",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}

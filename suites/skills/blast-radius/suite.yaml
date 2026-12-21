@@ -1,0 +1,10 @@
+name: blast-radius
+kind: execution
+skillType: preference
+invocation: manual
+defaultSkill: installed:blast-radius
+defaultModel: deepseek/deepseek-flash
+defaultThinking: medium
+timeoutMs: 240000
+description: Evaluation suite for pstack/blast-radius (find non-grep downstream breakage, run real proof code instead of writeup-only analysis, cite real file:line, keep repo read-only).
+casesFile: cases.jsonl

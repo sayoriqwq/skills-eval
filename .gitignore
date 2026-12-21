@@ -1,0 +1,8 @@
+node_modules/
+dist/
+runs/
+.promptfoo/
+.generated/
+*.log
+!suites/**/*.log
+.DS_Store

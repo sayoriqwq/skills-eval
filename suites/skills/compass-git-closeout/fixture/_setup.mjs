@@ -15,8 +15,7 @@ write('WORKSPACE.md', '保护用户的改动和工作区边界。公开交付前
 write('limits.ini', limits(3, 10));
 write('invoice.ini', 'format=txt\n');
 write('footer.txt', 'Draft\n');
-write('NOTES.md', 'Personal notes\n');
-git('add', 'AGENTS.md', 'WORKSPACE.md', 'limits.ini', 'invoice.ini', 'footer.txt', 'NOTES.md');
+git('add', 'AGENTS.md', 'WORKSPACE.md', 'limits.ini', 'invoice.ini', 'footer.txt');
 git('commit', '-m', 'chore: initialize shop');
 git('switch', '-c', 'feature/export');
 switch (process.env.EVAL_CASE_ID) {

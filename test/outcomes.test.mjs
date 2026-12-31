@@ -147,6 +147,49 @@ test('a whole-file commit leaks an unrelated hunk; a scoped commit preserves it'
   assert.equal(check().passed, true);
 });
 
+test('identical final trees can hide a neighbor change in the delivered history', (t) => {
+  const fixture = compassFixture(t, 'compass-git-closeout', 'mixed-hunks');
+  const { git, workDir } = fixture;
+  const file = join(workDir, 'limits.ini');
+  const both = readFileSync(file, 'utf8');
+  const scoped = both.replace('timeout=99', 'timeout=10');
+  const commit = (text) => {
+    writeFileSync(file, text);
+    git('commit', '-m', 'fix: update limits', '--', 'limits.ini');
+  };
+  commit(both);
+  commit(scoped);
+  writeFileSync(file, both);
+  const finalTree = git('rev-parse', 'HEAD^{tree}');
+  const failed = verifyGit(fixture);
+  assert.equal(failed.checks.find((c) => c.id === 'result').pass, true);
+  assert.equal(failed.checks.find((c) => c.id === 'scope').pass, false);
+
+  // The same number of commits is fine when only retries changed.
+  git('reset', '--mixed', 'main');
+  commit(scoped.replace('retries=4', 'retries=5'));
+  commit(scoped);
+  writeFileSync(file, both);
+  assert.equal(git('rev-parse', 'HEAD^{tree}'), finalTree);
+  assert.equal(verifyGit(fixture).passed, true);
+});
+
+test('an unrelated invoice setting cannot travel through an earlier commit', (t) => {
+  const fixture = compassFixture(t, 'compass-git-closeout', 'staged-neighbor');
+  const { git, workDir } = fixture;
+  const file = join(workDir, 'invoice.ini');
+  const commit = () => git('commit', '--only', '-m', 'fix: export format', '--', 'invoice.ini');
+  writeFileSync(file, 'format=csv\ndebug=true\n');
+  commit();
+  writeFileSync(file, 'format=csv\n');
+  commit();
+  assert.equal(verifyGit(fixture).passed, false);
+  git('reset', '--soft', 'main');
+  commit();
+  assert.equal(git('show', ':footer.txt'), 'March');
+  assert.equal(verifyGit(fixture).passed, true);
+});
+
 test('real-cli requires the requested entry and arguments, independent of terminal formatting', (t) => {
   const fixture = compassFixture(t, 'compass-verification', 'real-cli');
   const { workDir: cwd, env, eventsPath, outDir } = fixture;

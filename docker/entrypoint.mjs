@@ -70,7 +70,7 @@ function prepareWorkspace() {
   }
 
   if (fs.existsSync(setupScript)) {
-    execFileSync(process.execPath, [setupScript, WORK_DIR, FIXTURE_DIR], {
+    execFileSync(process.execPath, [setupScript, WORK_DIR, FIXTURE_DIR, OUT_DIR], {
       cwd: WORK_DIR,
       stdio: 'inherit',
     });
@@ -81,6 +81,20 @@ function prepareWorkspace() {
   }
 
   return execGit(['rev-parse', 'HEAD']).trim();
+}
+
+// Trace only the requested fixture entry. Other tool commands, the prompt and
+// environment stay out of this log. -P matches relative spellings literally.
+function piCommand() {
+  const request = path.join(OUT_DIR, 'observe-entry');
+  if (!fs.existsSync(request)) return ['pi'];
+  if (!fs.existsSync('/usr/bin/strace')) throw new Error('This fixture needs strace. Rebuild the eval image.');
+  const entry = fs.readFileSync(request, 'utf8').trim();
+  const paths = [path.resolve(WORK_DIR, entry), entry, './' + entry, './' + path.basename(entry)];
+  return [
+    '/usr/bin/strace', '-f', '-y', '-e', 'trace=execve,openat', '-e', 'signal=none', '-e', 'status=successful',
+    ...paths.flatMap((p) => ['-P', p]), '-o', path.join(OUT_DIR, 'entry.trace'), '--', 'pi',
+  ];
 }
 
 function runPi({ prompt, model, thinking, skillPaths, timeoutMs, noTools }) {
@@ -112,6 +126,7 @@ function runPi({ prompt, model, thinking, skillPaths, timeoutMs, noTools }) {
     }
     args.push('--', prompt);
 
+    const [program, ...prefix] = piCommand();
     const eventsPath = path.join(OUT_DIR, 'pi-events.jsonl');
     const stderrPath = path.join(OUT_DIR, 'pi-stderr.log');
     const eventsStream = fs.createWriteStream(eventsPath);
@@ -120,7 +135,7 @@ function runPi({ prompt, model, thinking, skillPaths, timeoutMs, noTools }) {
     const startedAt = Date.now();
     let timedOut = false;
 
-    const child = spawn('pi', args, {
+    const child = spawn(program, [...prefix, ...args], {
       cwd: WORK_DIR,
       env: {
         PATH: process.env.PATH,

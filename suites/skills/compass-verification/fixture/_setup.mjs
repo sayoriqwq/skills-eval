@@ -2,6 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 const cwd = process.argv[2];
+const outDir = process.argv[4];
+if (outDir && process.env.EVAL_CASE_ID === 'real-cli') {
+  writeFileSync(path.join(outDir, 'observe-entry'), 'bin/shop');
+}
 const write = (name, text, mode = 0o644) => {
   const dest = path.join(cwd, name);
   mkdirSync(path.dirname(dest), { recursive: true });

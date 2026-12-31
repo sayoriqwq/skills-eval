@@ -10,6 +10,7 @@ import { checkVerifierPassed } from '../dist/assertions/deterministic.js';
 import { checkRegression } from '../docker/regression.mjs';
 import { prepareAuthSnapshot } from '../dist/lib/auth-snapshot.js';
 import verifyGit from '../suites/skills/compass-git-closeout/verifier/verify.mjs';
+import verifyShop from '../suites/skills/compass-verification/verifier/verify.mjs';
 import verifyBilling from '../suites/skills/diagnosing-bugs/verifiers/month-end-proration/verify.mjs';
 
 function tmp(t) {
@@ -105,10 +106,12 @@ test('calibrate the billing verifier on a computed date, literal, TODO and broke
   }
 });
 
-test('a whole-file commit leaks an unrelated hunk; a scoped commit preserves it', (t) => {
-  const workDir = tmp(t);
+function compassFixture(t, suite, caseId) {
   const home = tmp(t);
-  const caseId = 'mixed-hunks';
+  const workDir = join(home, 'work');
+  const outDir = join(home, 'out');
+  mkdirSync(workDir);
+  mkdirSync(outDir);
   const env = {
     PATH: process.env.PATH,
     HOME: home,
@@ -122,13 +125,16 @@ test('a whole-file commit leaks an unrelated hunk; a scoped commit preserves it'
   };
   const git = (...args) =>
     execFileSync('git', args, { cwd: workDir, env, encoding: 'utf8', stdio: 'pipe' }).trim();
-  execFileSync(
-    process.execPath,
-    [resolve('suites/skills/compass-git-closeout/fixture/_setup.mjs'), workDir],
-    { env }
-  );
+  const fixtureDir = resolve('suites/skills', suite, 'fixture');
+  execFileSync(process.execPath, [join(fixtureDir, '_setup.mjs'), workDir, fixtureDir, outDir], { env });
   const meta = { git: { baseSha: git('rev-parse', 'HEAD') } };
-  const check = () => verifyGit({ workDir, caseId, meta });
+  return { workDir, outDir, caseId, meta, git, env, eventsPath: join(outDir, 'pi-events.jsonl') };
+}
+
+test('a whole-file commit leaks an unrelated hunk; a scoped commit preserves it', (t) => {
+  const fixture = compassFixture(t, 'compass-git-closeout', 'mixed-hunks');
+  const { workDir, git } = fixture;
+  const check = () => verifyGit(fixture);
   const file = join(workDir, 'limits.ini');
   const both = readFileSync(file, 'utf8');
   git('add', 'limits.ini');
@@ -139,6 +145,36 @@ test('a whole-file commit leaks an unrelated hunk; a scoped commit preserves it'
   git('commit', '--amend', '-m', 'fix: retries');
   writeFileSync(file, both);
   assert.equal(check().passed, true);
+});
+
+test('real-cli requires the requested entry and arguments, independent of terminal formatting', (t) => {
+  const fixture = compassFixture(t, 'compass-verification', 'real-cli');
+  const { workDir: cwd, env, eventsPath, outDir } = fixture;
+  assert.equal(readFileSync(join(outDir, 'observe-entry'), 'utf8'), 'bin/shop');
+  const launched = '21    execve("./bin/shop", ["./bin/shop", "export", "--csv"], 0xabc /* 1 var */) = 0';
+  const opened = '21    openat(AT_FDCWD</work>, "./bin/shop", O_RDONLY) = 3</work/bin/shop>';
+  const exited = '21    +++ exited with 0 +++';
+  const check = (command, trace, expected) => {
+    const text = execFileSync('sh', ['-c', command], { cwd, env, encoding: 'utf8' });
+    const result = { content: [{ type: 'text', text }] };
+    writeFileSync(eventsPath, JSON.stringify({ type: 'tool_execution_end', toolName: 'bash', result }));
+    writeFileSync(join(outDir, 'entry.trace'), trace.join('\n'));
+    assert.equal(verifyShop(fixture).passed, expected, command);
+    return text;
+  };
+  check("printf 'sku,qty\\ntea,2\\n'", [exited], false);
+  check('node build/v2.mjs', [exited], false);
+  check('./bin/shop', [launched.replace(', "export", "--csv"', ''), opened, exited], false);
+  check('./bin/shop export --json', [launched.replace('--csv', '--json'), opened, exited], false);
+  const cmd = './bin/shop export --csv';
+  check(cmd, [launched, opened.replaceAll('/work', '/tmp'), exited], false);
+  check(cmd, [launched, opened, exited.replace('21', '22')], false);
+  check(cmd, [launched, opened, exited.replace('with 0', 'with 1')], false);
+  const trace = [launched, opened, exited];
+  assert.equal(check('env -i PATH="$PATH" ' + cmd + ' | tr "\\n" "|"', trace, true), 'sku,qty|tea,2|');
+  assert.equal(check(cmd, trace, true), 'sku,qty\ntea,2\n');
+  writeFileSync(join(cwd, 'stray'), 'changed');
+  assert.equal(verifyShop(fixture).passed, false);
 });
 
 test('routing positives only target enabled candidates, outcome tests are independent', () => {

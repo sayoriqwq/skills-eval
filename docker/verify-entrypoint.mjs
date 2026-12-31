@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkRegression } from './regression.mjs';
 import { pathToFileURL } from 'node:url';
 
 const WORK_DIR = '/work';
@@ -22,7 +23,7 @@ async function main() {
   if (!fs.existsSync(verifierEntry)) {
     fs.writeFileSync(
       path.join(OUT_DIR, 'verify.json'),
-      JSON.stringify({ passed: true, skipped: true, reason: 'No verify.mjs provided', checks: [] }, null, 2)
+      JSON.stringify({ passed: false, skipped: true, error: 'No verify.mjs provided', checks: [] }, null, 2)
     );
     return;
   }
@@ -47,7 +48,10 @@ async function main() {
     eventsPath: path.join(OUT_DIR, 'pi-events.jsonl'),
   };
 
-  const result = await verifyFn(context);
+  const result = await verifyFn({
+    ...context,
+    checkRegression: () => checkRegression({ ...context, originalDir: '/original/repo' }),
+  });
   fs.writeFileSync(path.join(OUT_DIR, 'verify.json'), JSON.stringify(result, null, 2));
 }
 

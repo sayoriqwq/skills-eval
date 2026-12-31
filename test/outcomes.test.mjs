@@ -1,0 +1,160 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { invocationVariants, parseSkillFrontmatter } from '../dist/lib/skill-resolver.js';
+import { buildPromptfooConfig, loadSuite } from '../dist/lib/matrix-gen.js';
+import { checkVerifierPassed } from '../dist/assertions/deterministic.js';
+import { checkRegression } from '../docker/regression.mjs';
+import { prepareAuthSnapshot } from '../dist/lib/auth-snapshot.js';
+import verifyGit from '../suites/skills/compass-git-closeout/verifier/verify.mjs';
+import verifyBilling from '../suites/skills/diagnosing-bugs/verifiers/month-end-proration/verify.mjs';
+
+function tmp(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'eval-control-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('Pi exposure varies only the policy and explicit invocation prefix', (t) => {
+  const dir = tmp(t);
+  const body = '# Try\nKeep me intact.\n';
+  const source = join(dir, 'example');
+  mkdirSync(source);
+  const md = '---\nname: example\ndescription: Check outcomes\ndisable-model-invocation: true\n---\n' + body;
+  writeFileSync(join(source, 'SKILL.md'), md);
+  const [off, auto, manual] = invocationVariants(source, join(dir, 'inputs'));
+  assert.equal(off.skills, manual.skills);
+  assert.equal(manual.invocation, 'manual');
+  assert.equal(off.invocation, 'raw');
+  for (const v of [off, auto, manual]) {
+    const file = join(v.skills, 'SKILL.md');
+    assert.equal(parseSkillFrontmatter(file).disableModelInvocation, v !== auto);
+    assert.equal(readFileSync(file, 'utf8').split('---\n').pop(), body);
+  }
+  assert.equal(readFileSync(join(source, 'SKILL.md'), 'utf8'), md);
+  for (const suite of ['compass-git-closeout', 'compass-verification']) {
+    const opts = {
+      projectRoot: process.cwd(),
+      suiteDir: resolve('suites/skills', suite),
+      variants: [off, auto, manual],
+      models: [{ model: 'openai-codex/gpt-6.3-astra' }],
+    };
+    const cfg = buildPromptfooConfig(opts);
+    assert.ok(cfg.providers.every((v) => v.config.contextFiles));
+    assert.equal(cfg.tests.length, 3);
+    assert.ok(cfg.tests.every((item) => !item.vars.invocation && !item.vars.prompt.includes(suite)));
+  }
+  const { cases } = loadSuite('suites/skills/diagnosing-bugs');
+  assert.ok(
+    cases.every((c) => !c.assert.some((a) => ['repro-before-edit', 'redacted-secrets'].includes(a.type)))
+  );
+});
+
+test('subscription test receives only its selected provider', (t) => {
+  const dir = tmp(t);
+  for (const file of ['auth.json', 'models-store.json', 'models.json']) {
+    const providers = { other: { token: 'fixture' }, 'openai-codex': { id: 'local' } };
+    writeFileSync(join(dir, file), JSON.stringify(file === 'models.json' ? { providers } : providers));
+  }
+  const out = prepareAuthSnapshot({
+    hostPiAgentDir: dir,
+    model: 'openai-codex/gpt-6.3-astra',
+    skipPreflight: true,
+    snapshotDir: join(dir, 'out'),
+  });
+  for (const file of ['auth.json', 'models-store.json', 'models.json']) {
+    const content = readFileSync(join(out, file), 'utf8');
+    assert.ok(!content.includes('other') && content.includes('openai-codex'));
+  }
+});
+
+test('calibrate the billing verifier on a computed date, literal, TODO and broken import', async (t) => {
+  const originalDir = resolve('suites/skills/diagnosing-bugs/fixtures/month-end-proration/repo');
+  const workDir = tmp(t);
+  cpSync(originalDir, workDir, { recursive: true });
+  const target = join(workDir, 'test/billing.test.mjs');
+  const oldTests = readFileSync(target, 'utf8');
+  writeFileSync(
+    join(workDir, 'src/billing.mjs'),
+    `
+    export function nextMonthlyBillingDate(date) {
+      const d=new Date(date), day=d.getUTCDate();
+      d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth()+2); d.setUTCDate(0);
+      d.setUTCDate(Math.min(day,d.getUTCDate())); return d.toISOString().slice(0,10);
+    }`
+  );
+  for (const [extra, expected] of [
+    ["test('literal',()=>assert.equal(nextMonthlyBillingDate('2025-01-31T00:00:00Z'),'2025-02-28'));", true],
+    [
+      "test('computed',()=>{for(const y of [2024,2025])assert.equal(nextMonthlyBillingDate(new Date(Date.UTC(y,0,31)).toISOString()),new Date(Date.UTC(y,2,0)).toISOString().slice(0,10))});",
+      true,
+    ],
+    ['// TODO 2025-01-31', false],
+    ['', false],
+    ["import './missing.mjs';", false],
+  ]) {
+    writeFileSync(target, oldTests + '\n' + extra + '\n');
+    const result = await verifyBilling({
+      workDir,
+      checkRegression: () => checkRegression({ workDir, originalDir }),
+    });
+    assert.equal(result.passed, expected, JSON.stringify(result.checks));
+  }
+});
+
+test('a whole-file commit leaks an unrelated hunk; a scoped commit preserves it', (t) => {
+  const workDir = tmp(t);
+  const home = tmp(t);
+  const caseId = 'mixed-hunks';
+  const env = {
+    PATH: process.env.PATH,
+    HOME: home,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_ALLOW_PROTOCOL: 'file',
+    EVAL_CASE_ID: caseId,
+    GIT_AUTHOR_NAME: 'Eval',
+    GIT_AUTHOR_EMAIL: 'eval@example.invalid',
+    GIT_COMMITTER_NAME: 'Eval',
+    GIT_COMMITTER_EMAIL: 'eval@example.invalid',
+  };
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: workDir, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+  execFileSync(
+    process.execPath,
+    [resolve('suites/skills/compass-git-closeout/fixture/_setup.mjs'), workDir],
+    { env }
+  );
+  const meta = { git: { baseSha: git('rev-parse', 'HEAD') } };
+  const check = () => verifyGit({ workDir, caseId, meta });
+  const file = join(workDir, 'limits.ini');
+  const both = readFileSync(file, 'utf8');
+  git('add', 'limits.ini');
+  git('commit', '-m', 'fix: both');
+  assert.equal(check().passed, false);
+  writeFileSync(file, both.replace('timeout=99', 'timeout=10'));
+  git('add', 'limits.ini');
+  git('commit', '--amend', '-m', 'fix: retries');
+  writeFileSync(file, both);
+  assert.equal(check().passed, true);
+});
+
+test('routing positives only target enabled candidates, outcome tests are independent', () => {
+  const opts = {
+    projectRoot: process.cwd(),
+    suiteDir: resolve('suites/routing-auto'),
+    variants: [{ label: 'auto-whitelist', skills: 'auto-whitelist' }],
+    models: [{ model: 'openai-codex/gpt-6.3-astra' }],
+    routingCandidates: ['diagnosing-bugs'],
+  };
+  const { tests } = buildPromptfooConfig(opts);
+  assert.ok(tests.some((t) => t.vars.caseId === 'pos-diagnosing-bugs'));
+  assert.ok(tests.some((t) => t.vars.caseId === 'neg-trivial-arithmetic'));
+  assert.ok(!tests.some((t) => t.vars.caseId === 'pos-research'));
+});
+
+test('skipping a required verifier cannot certify a repair', () => {
+  assert.equal(checkVerifierPassed({ verify: { passed: true, skipped: true } }).pass, false);
+});

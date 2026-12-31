@@ -76,7 +76,14 @@ export function prepareAuthSnapshot(options: AuthSnapshotOptions = {}): string {
     const src = path.join(hostAgentDir, file);
     const dst = path.join(snapshotDir, file);
     if (fs.existsSync(src)) {
-      fs.copyFileSync(src, dst);
+      if (options.model?.startsWith('openai-codex/')) {
+        const data = JSON.parse(fs.readFileSync(src, 'utf8'));
+        const source = file === 'models.json' ? data.providers : data;
+        const entry = { 'openai-codex': source?.['openai-codex'] };
+        fs.writeFileSync(dst, JSON.stringify(file === 'models.json' ? { providers: entry } : entry), { mode: 0o600 });
+      } else {
+        fs.copyFileSync(src, dst);
+      }
       fs.chmodSync(dst, 0o600);
     } else if (fs.existsSync(dst)) {
       fs.rmSync(dst, { force: true });

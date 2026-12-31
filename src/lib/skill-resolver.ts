@@ -180,3 +180,34 @@ export function resolveSkillSpecs(
 
   return resolved;
 }
+
+// Produce isolated Pi inputs from a single revision. Explicit invocation uses
+// the SAME files as "off", changing only the /skill: prefix in the request.
+export function invocationVariants(spec: string, destination: string) {
+  const skills = resolveSkillSpecs(spec);
+  if (skills.length !== 1) throw new Error('Choose exactly one skill for --compare-invocation');
+  const skill = skills[0];
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(skill.name)) throw new Error('Invalid skill name for comparison');
+  const original = fs.readFileSync(path.join(skill.hostDir, 'SKILL.md'), 'utf8');
+  const front = /^---\r?\n([\s\S]*?)\r?\n---(?=\r?\n|$)/.exec(original);
+  if (!front) throw new Error('Missing skill metadata');
+  const header = front[1].replace(/^disable-model-invocation:[^\r\n]*\r?\n?/m, '').trimEnd();
+  const paths = ['off', 'auto'].map((mode) => {
+    const dest = path.resolve(destination, mode, skill.name);
+    fs.cpSync(skill.hostDir, dest, { recursive: true, force: false, errorOnExist: true });
+    const flag = mode === 'off' ? '\ndisable-model-invocation: true' : '';
+    fs.writeFileSync(
+      path.join(dest, 'SKILL.md'),
+      '---\n' + header + flag + '\n---' + original.slice(front[0].length)
+    );
+    const snapshot = loadSkillDir(dest, spec);
+    if (snapshot.disableModelInvocation !== (mode === 'off') || snapshot.description !== skill.description)
+      throw new Error('Unexpected invocation metadata in ' + dest);
+    return dest;
+  });
+  return [
+    { label: 'off', skills: paths[0], invocation: 'raw' as const },
+    { label: 'auto', skills: paths[1], invocation: 'auto' as const },
+    { label: 'manual', skills: paths[0], invocation: 'manual' as const },
+  ];
+}

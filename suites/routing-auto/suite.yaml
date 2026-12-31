@@ -4,5 +4,5 @@ invocation: auto
 defaultModel: deepseek/deepseek-flash
 defaultThinking: low
 timeoutMs: 90000
-description: Trigger precision & recall regression suite for the 7 pi autoInvoke:true skills from skills-workbench.
+description: Trigger precision & recall regression suite for enabled Pi autoInvoke:true skills from skills-workbench.
 casesFile: cases.jsonl

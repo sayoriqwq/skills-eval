@@ -53,6 +53,8 @@ export interface SuiteDefinition {
   description?: string;
   defaultModel?: string;
   defaultThinking?: string;
+  defaultJudgeModel?: string;
+  contextFiles?: boolean;
   timeoutMs?: number;
   defaultAssert?: SuiteAssertionSpec[];
   casesFile?: string;
@@ -65,6 +67,7 @@ export interface MatrixBuildOptions {
   variants: Array<{ label: string; skills: string | string[]; invocation?: 'auto' | 'manual' | 'raw' }>;
   models: Array<{ model: string; thinking?: string }>;
   smokeOnly?: boolean;
+  routingCandidates?: string[];
   judgeMode?: 'pi' | 'openai-api' | 'gemini-api' | 'opencode-api';
   judgeModel?: string;
   judgeThinking?: string;
@@ -188,7 +191,11 @@ function compileAssertion(
 export function buildPromptfooConfig(options: MatrixBuildOptions): Record<string, unknown> {
   const absSuiteDir = path.resolve(options.suiteDir);
   const { suite, cases } = loadSuite(absSuiteDir);
-  const selectedCases = options.smokeOnly ? cases.filter((c) => c.smoke === true) : cases;
+  const selectedCases = cases.filter(c =>
+    (!options.smokeOnly || c.smoke) &&
+    (suite.kind !== 'routing' || !c.shouldTrigger || !options.routingCandidates ||
+      options.routingCandidates.includes(c.expectedSkill || ''))
+  );
   if (selectedCases.length === 0) {
     throw new Error(`No test cases selected for suite "${suite.name}" (smokeOnly=${Boolean(options.smokeOnly)})`);
   }
@@ -209,6 +216,7 @@ export function buildPromptfooConfig(options: MatrixBuildOptions): Record<string
           model: m.model,
           thinking: m.thinking || suite.defaultThinking || 'medium',
           skills: v.skills,
+          contextFiles: suite.contextFiles === true,
           invocation: v.invocation || suite.invocation || 'auto',
           image: options.image || 'skills-eval-base:latest',
           timeoutMs: suite.timeoutMs || 240000,
@@ -273,7 +281,7 @@ export function buildPromptfooConfig(options: MatrixBuildOptions): Record<string
           id: piJudgePath,
           config: {
             mode: options.judgeMode || (process.env.EVAL_JUDGE_MODE as MatrixBuildOptions['judgeMode']) || 'pi',
-            model: options.judgeModel || process.env.EVAL_JUDGE_MODEL || 'deepseek/deepseek-flash',
+            model: options.judgeModel || process.env.EVAL_JUDGE_MODEL || suite.defaultJudgeModel || 'deepseek/deepseek-flash',
             thinking: options.judgeThinking || process.env.EVAL_JUDGE_THINKING || 'off',
           },
         },

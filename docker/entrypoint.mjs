@@ -92,7 +92,7 @@ function runPi({ prompt, model, thinking, skillPaths, timeoutMs, noTools }) {
       '--no-session',
       '--no-extensions',
       '--no-mcp',
-      '--no-context-files',
+      ...(process.env.EVAL_CONTEXT_FILES === '1' ? [] : ['--no-context-files']),
       '--no-skills',
       '--agent-dir',
       AGENT_DIR,
@@ -127,6 +127,8 @@ function runPi({ prompt, model, thinking, skillPaths, timeoutMs, noTools }) {
         HOME: '/tmp/eval-home',
         USER: 'node',
         LANG: 'C.UTF-8',
+        GIT_AUTHOR_NAME: 'Eval Agent', GIT_COMMITTER_NAME: 'Eval Agent',
+        GIT_AUTHOR_EMAIL: 'eval@example.invalid', GIT_COMMITTER_EMAIL: 'eval@example.invalid',
         TERM: 'dumb',
         PI_CODING_AGENT_DIR: AGENT_DIR,
         // Forward optional explicit API keys only if set

@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import { ensureDockerReady, ensureImageExists, prepareAuthSnapshot } from '../lib/auth-snapshot.js';
 import { parsePiEventsFile } from '../lib/pi-events.js';
 import { resolveSkillSpecs, type ResolvedSkill } from '../lib/skill-resolver.js';
@@ -21,6 +23,7 @@ export interface PiDockerProviderConfig {
   fixtureDir?: string;
   verifierDir?: string;
   noTools?: boolean;
+  contextFiles?: boolean;
   skipAuthPreflight?: boolean;
 }
 
@@ -175,10 +178,7 @@ export default class PiDockerProvider {
       invocation as 'auto' | 'manual' | 'raw'
     );
 
-    const authSnapshotDir = prepareAuthSnapshot({
-      model: this.cfg.model,
-      skipPreflight: this.cfg.skipAuthPreflight,
-    });
+    const scriptsDir = fileURLToPath(new URL('../../docker/', import.meta.url));
 
     const runBatchId = process.env.SKILLS_EVAL_RUN_ID || new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const runRoot = path.resolve(this.cfg.runRoot || path.join(process.cwd(), 'runs', runBatchId));
@@ -209,7 +209,9 @@ export default class PiDockerProvider {
       '-v',
       `${outDir}:/out:rw`,
       '-v',
-      `${authSnapshotDir}:/pi-auth-ro:ro`,
+      `${scriptsDir}entrypoint.mjs:/opt/skills-eval/entrypoint.mjs:ro`,
+      '-e', `EVAL_CONTEXT_FILES=${this.cfg.contextFiles ? '1' : '0'}`,
+      '-e', `EVAL_CASE_ID=${caseId}`,
       '-e',
       `EVAL_MODEL=${this.cfg.model || ''}`,
       '-e',
@@ -236,14 +238,23 @@ export default class PiDockerProvider {
     dockerArgs.push('-e', `EVAL_SKILL_PATHS=${containerSkillPaths.join(',')}`);
 
     for (const key of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY', 'OPENCODE_API_KEY']) {
-      if (process.env[key]) {
-        dockerArgs.push('-e', `${key}=${process.env[key]}`);
+      if (!this.cfg.model?.startsWith('openai-codex/') && process.env[key]) {
+        dockerArgs.push('-e', key);
       }
     }
 
-    dockerArgs.push(image);
-
-    const execRes = await runDockerCommand(dockerArgs, timeoutMs + 30000);
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-eval-auth-'));
+    let execRes;
+    try {
+      const auth = prepareAuthSnapshot({
+        model: this.cfg.model, skipPreflight: this.cfg.skipAuthPreflight,
+        snapshotDir: temp,
+      });
+      dockerArgs.push('-v', `${auth}:/pi-auth-ro:ro`, image);
+      execRes = await runDockerCommand(dockerArgs, timeoutMs + 30000);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
 
     // Phase 2: Run hidden verifier in a separate --network=none container (agent never saw /verifier)
     let verifyResult: Record<string, unknown> | null = null;
@@ -266,6 +277,8 @@ export default class PiDockerProvider {
           `${outDir}:/out:rw`,
           '-v',
           `${absVerifier}:/verifier:ro`,
+          '-v', `${scriptsDir}:/opt/skills-eval:ro`,
+          ...(fixtureVar ? ['-v', `${path.resolve(fixtureVar)}:/original:ro`] : []),
           '-e',
           `EVAL_CASE_ID=${caseId}`,
           image,
@@ -305,7 +318,8 @@ export default class PiDockerProvider {
       diffPatch,
     });
 
-    const hasFatalError = !trajectory.finalOutput && (Number(meta.exitCode || 0) !== 0 || execRes.code !== 0);
+    const hasFatalError =
+      !trajectory.finalOutput || meta.timedOut || Number(meta.exitCode || 0) !== 0 || execRes.code !== 0;
     if (hasFatalError) {
       return {
         error: `Pi container failed (exit=${String(meta.exitCode ?? execRes.code)}): ${(piStderr || execRes.stderr).slice(0, 1200)}`,
@@ -331,6 +345,8 @@ export default class PiDockerProvider {
         caseId,
         label: this.id(),
         model: this.cfg.model || trajectory.model,
+        observedModel: trajectory.model,
+        observedProvider: trajectory.provider,
         thinking: this.cfg.thinking || trajectory.thinkingLevel,
         skillsConfigured: resolvedSkills.map((s) => s.name),
         skillCalls: trajectory.skillCalls,

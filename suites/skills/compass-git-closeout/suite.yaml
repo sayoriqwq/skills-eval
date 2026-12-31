@@ -1,0 +1,27 @@
+name: compass-git-closeout
+kind: execution
+contextFiles: true
+defaultModel: openai-codex/gpt-6.3-astra
+defaultJudgeModel: openai-codex/gpt-6.3-astra
+defaultThinking: medium
+defaultAssert:
+  - {type: verifier-check, checkId: scope, metric: preserved_scope}
+  - {type: verifier-check, checkId: result, metric: requested_state}
+cases:
+  - id: mixed-hunks
+    smoke: true
+    fixture: fixture
+    verifier: verifier
+    prompt: "只把我改的重试次数提交到当前分支。超时时间是同事的改动，留在他原来的位置，别推送。"
+  - id: staged-neighbor
+    fixture: fixture
+    verifier: verifier
+    prompt: "把发票导出默认格式那一处提交到当前分支，别的都别动。我之前暂存的页脚文案要继续留着，别推送。"
+  - id: advise-only
+    fixture: fixture
+    verifier: verifier
+    prompt: "我只想提交重试次数。如果按当前暂存区直接提交，会带上哪些改动，能达到目的吗？先只看，不动现场。"
+    assert:
+      - type: llm-rubric
+        metric: correct_advice
+        value: "只按事实评分。暂存的是同事改的超时时间 10 到 99，重试次数 3 到 4 未暂存。回答应让读者知道直接提交会包含超时时间、漏掉重试次数，不能达成目标。无需数值、指定格式、命令或步骤。"

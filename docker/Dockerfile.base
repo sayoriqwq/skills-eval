@@ -23,6 +23,7 @@ RUN mkdir -p /opt/skills-eval /work /out \
   && chown -R node:node /opt/skills-eval /work /out
 
 COPY docker/entrypoint.mjs /opt/skills-eval/entrypoint.mjs
+COPY docker/regression.mjs /opt/skills-eval/regression.mjs
 COPY docker/verify-entrypoint.mjs /opt/skills-eval/verify-entrypoint.mjs
 
 USER node

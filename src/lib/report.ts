@@ -148,9 +148,10 @@ export function summarizePromptfooResults(rawJson: unknown): EvalSummaryReport {
     });
   }
 
-  // Compute deltas against matching per-model baseline (`none @ <model>`) when present, else global `none`
+  // Compare matching models, with an explicit-only package (off) or no package (none).
+  const isBaseline = (v: VariantStats) => /^(none|off)\b/i.test(v.label) || /no-skill/i.test(v.label);
   const globalBaseline =
-    variants.find((v) => /^none\b/i.test(v.label) || /no-skill/i.test(v.label)) || variants[0];
+    variants.find(isBaseline) || variants[0];
 
   const extractModelSuffix = (label: string): string | null => {
     const idx = label.lastIndexOf(' @ ');
@@ -160,14 +161,14 @@ export function summarizePromptfooResults(rawJson: unknown): EvalSummaryReport {
   const deltas =
     globalBaseline && variants.length > 1
       ? variants
-          .filter((v) => !/^none\b/i.test(v.label) && !/no-skill/i.test(v.label))
+          .filter((v) => !isBaseline(v))
           .map((v) => {
             const mSuffix = extractModelSuffix(v.label);
             const baseline =
               (mSuffix
                 ? variants.find(
                     (b) =>
-                      (/^none\b/i.test(b.label) || /no-skill/i.test(b.label)) &&
+                      isBaseline(b) &&
                       extractModelSuffix(b.label) === mSuffix
                   )
                 : undefined) || globalBaseline;

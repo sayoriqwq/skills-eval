@@ -27,6 +27,7 @@ export interface EvalMetadata {
   };
   verify?: {
     passed?: boolean;
+    skipped?: boolean;
     checks?: Array<{ id: string; pass: boolean; details?: string }>;
     error?: string;
   } | null;
@@ -37,6 +38,9 @@ export interface EvalMetadata {
 export function checkVerifierPassed(meta: EvalMetadata): AssertionResult {
   if (!meta.verify) {
     return { pass: false, score: 0, reason: 'No verifier result found in metadata.verify' };
+  }
+  if (meta.verify.skipped || meta.verify.error) {
+    return { pass: false, score: 0, reason: meta.verify.error || 'Verifier skipped' };
   }
   const pass = meta.verify.passed === true;
   const checks = meta.verify.checks || [];

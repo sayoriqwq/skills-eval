@@ -8,7 +8,7 @@ import { runBlindPairwise } from './assertions/blind-ab.js';
 import { ensureDockerReady, ensureImageExists } from './lib/auth-snapshot.js';
 import { buildPromptfooConfig, loadSuite } from './lib/matrix-gen.js';
 import { formatReportMarkdown, summarizePromptfooFile } from './lib/report.js';
-import { resolveSkillSpecs } from './lib/skill-resolver.js';
+import { invocationVariants, resolveSkillSpecs } from './lib/skill-resolver.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -175,7 +175,7 @@ function cmdRun(positionals: string[], flags: Record<string, string | boolean>, 
     typeof flags.variants === 'string'
       ? flags.variants.split(',').map((s) => s.trim()).filter(Boolean)
       : ['none', suite.defaultSkill || `installed:${suite.name}`];
-  const variants = rawVariants.map((v) => resolveVariantArg(v, cliInvocation));
+  if (flags['compare-invocation'] && flags.variants) throw new Error('Use --compare-invocation or --variants, not both');
 
   const rawModels =
     typeof flags.models === 'string'
@@ -192,6 +192,10 @@ function cmdRun(positionals: string[], flags: Record<string, string | boolean>, 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const runId = `${suite.name}-${smokeOnly ? 'smoke' : 'eval'}-${stamp}`;
 
+  if (flags['compare-invocation'] === true) throw new Error('--compare-invocation requires a skill spec');
+  const variants = typeof flags['compare-invocation'] === 'string'
+    ? invocationVariants(flags['compare-invocation'], path.join(PROJECT_ROOT, 'runs', runId, 'inputs'))
+    : rawVariants.map((v) => resolveVariantArg(v, cliInvocation));
   const configObj = buildPromptfooConfig({
     projectRoot: PROJECT_ROOT,
     suiteDir,
@@ -225,6 +229,11 @@ function cmdUpgrade(flags: Record<string, string | boolean>) {
 
 function cmdRouting(flags: Record<string, string | boolean>) {
   ensureCompiled();
+  const active = resolveSkillSpecs('auto-whitelist').map(s => s.name);
+  if (!active.length) {
+    console.log('No Pi AUTO skills enabled. Skipping routing checks.');
+    return;
+  }
   ensureDockerReady();
   const suiteDir = path.join(PROJECT_ROOT, 'suites', 'routing-auto');
   const rawModels =
@@ -243,6 +252,7 @@ function cmdRouting(flags: Record<string, string | boolean>) {
   const configObj = buildPromptfooConfig({
     projectRoot: PROJECT_ROOT,
     suiteDir,
+    routingCandidates: active,
     variants: [{ label: 'auto-whitelist', skills: 'auto-whitelist', invocation: 'auto' }],
     models: rawModels.map((model) => ({ model, thinking })),
     smokeOnly,
@@ -333,12 +343,13 @@ Commands:
   run <suite> [options]                    Run paired Skill eval matrix (none vs with-skill / lab)
   smoke <suite> [options]                  Run smoke cases only (default K=1)
   upgrade --skill <name> --models <m1,m2>  Run 2x2 Model Upgrade matrix (none/skill x old/new)
-  routing [options]                        Run 8 AUTO-whitelist triggering precision/recall suite
+  routing [options]                        Check configured AUTO routing (separate from outcomes)
   report <results.json>                    Print pass@1, pass^k, Δ_lift, and normalized gain table
   blind-ab <results.json> [--a A --b B]    Run position-swapped blind A/B judge between two variants
   view                                     Launch Promptfoo Web UI (npx promptfoo view)
 
 Common options:
+  --compare-invocation <skill-spec>         Same Pi package, off vs auto vs manual
   --variants none,installed:diagnosing-bugs[,workbench:lab/foo]
   --model <provider/id>  |  --models <m1,m2>
   --thinking <off|low|medium|high|max>

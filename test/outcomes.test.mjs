@@ -12,6 +12,7 @@ import { prepareAuthSnapshot } from '../dist/lib/auth-snapshot.js';
 import verifyGit from '../suites/skills/compass-git-closeout/verifier/verify.mjs';
 import verifyShop from '../suites/skills/compass-verification/verifier/verify.mjs';
 import verifyBilling from '../suites/skills/diagnosing-bugs/verifiers/month-end-proration/verify.mjs';
+import verifyQueue from '../suites/skills/diagnosing-bugs/verifiers/async-queue-lost-job/verify.mjs';
 
 function tmp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'eval-control-'));
@@ -69,6 +70,22 @@ test('subscription test receives only its selected provider', (t) => {
   for (const file of ['auth.json', 'models-store.json', 'models.json']) {
     const content = readFileSync(join(out, file), 'utf8');
     assert.ok(!content.includes('other') && content.includes('openai-codex'));
+  }
+});
+
+test('queue probe enqueues during processing even when the first batch starts late', async (t) => {
+  const source = readFileSync('suites/skills/diagnosing-bugs/fixtures/async-queue-lost-job/repo/src/job-queue.mjs', 'utf8');
+  for (const fixed of [false, true]) {
+    const workDir = tmp(t);
+    mkdirSync(join(workDir, 'src'));
+    const delayed = source.replace('void this.flush();', 'setTimeout(() => this.flush(), 20);');
+    assert.notEqual(delayed, source);
+    const drain = delayed.replace('const batch = [...this.pending];', 'const batch = this.pending;');
+    assert.notEqual(drain, delayed);
+    writeFileSync(join(workDir, 'src/job-queue.mjs'), fixed ? drain : delayed);
+    const { checks } = await verifyQueue({ workDir, checkRegression: () => ({ pass: true }) });
+    const outcome = checks.find(check => check.id === 'concurrent_enqueue_preserved');
+    assert.equal(outcome.pass, fixed, outcome.details);
   }
 });
 

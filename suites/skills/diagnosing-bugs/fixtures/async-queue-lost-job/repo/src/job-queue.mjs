@@ -20,7 +20,6 @@ export class AsyncJobQueue {
       for (const job of batch) {
         await this.handler(job);
       }
-      // BUG: wipes items enqueued while handler(job) was awaiting!
       this.pending = [];
     } finally {
       this.flushing = false;
